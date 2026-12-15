@@ -216,7 +216,7 @@ service cloud.firestore {
         || (
           canApproveInvoices()
           && saleStatus(resource.data) == 'pending_approval'
-          && resource.data.createdBy != request.auth.uid
+          && (resource.data.createdBy != request.auth.uid || isAdmin())
           && (
             (
               request.resource.data.status == 'approved'
