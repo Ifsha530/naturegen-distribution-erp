@@ -224,7 +224,7 @@ service cloud.firestore {
               && request.resource.data.reviewedBy == request.auth.uid
               && request.resource.data.dispatchEligible == true
               && request.resource.data.stockApplied == true
-              && customerLicenceValid(resource.data.customerId)
+              
             )
             || (
               request.resource.data.status == 'rejected'
