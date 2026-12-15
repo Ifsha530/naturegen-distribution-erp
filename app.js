@@ -11,7 +11,7 @@ import {
   initRegulatoryContext, attachRegulatoryListeners, renderRegulatory, openStockReceiptForm,
   applyFefoToApproval, restoreSaleBatches, batchText, expiryText,
   validateCustomerLicense
-} from './regulatory.js?v=20261215-qa-authorized-release-v1';
+} from './regulatory.js?v=20261215-qa-authorized-release-v2';
 
 const C = window.NATUREGEN_FIREBASE_CONFIG || {};
 const COMPANY_NAME = 'Nature Gen Distributaion';
