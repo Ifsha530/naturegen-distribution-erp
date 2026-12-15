@@ -27,7 +27,7 @@ service cloud.firestore {
           && customerAfter(customerId).data.licenseExpiryDate >= request.time
         );
     }
-    function canApproveInvoices() { return isMarketingDirector(); }
+    function canApproveInvoices() { return isMarketingDirector() || isAdmin(); }
     function canControlInvoices() { return isAdmin(); }
     function canManageExpenses() { return isAdmin() || isMarketingDirector() || isERPManager(); }
 
