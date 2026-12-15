@@ -627,24 +627,59 @@ function openGrnForm(){
 
 function openBatchStatus(id){
   const b=batchById(id);if(!b)return;
-  modal('Batch Status — '+b.batchNo,'<form id="batchStatusForm" class="form-grid"><label>Current<input value="'+e(b.status||'')+'" disabled></label><label>New Status<select id="bsStatus"><option value="saleable">Saleable</option><option value="quarantine">Quarantine</option><option value="recalled">Recalled</option><option value="rejected">Rejected</option><option value="expired">Expired</option><option value="returned">Returned to Supplier</option></select></label><label class="full">Reason<textarea id="bsReason" required></textarea></label><div class="full"><button class="btn primary">Update Batch Status</button></div></form>');
-  $('#bsStatus').value=b.status||'saleable';
+  const mayRelease=can('admin','erp_manager'),isQuarantine=b.status==='quarantine';
+  const saleableOption=(!isQuarantine||mayRelease)?'<option value="saleable">Saleable — Authorized QA Release</option>':'';
+  modal('Batch Status — '+b.batchNo,
+    '<form id="batchStatusForm" class="form-grid">'+
+    '<label>Current<input value="'+e(b.status||'')+'" disabled></label>'+
+    '<label>New Status<select id="bsStatus">'+saleableOption+
+      '<option value="quarantine">Quarantine</option><option value="recalled">Recalled</option>'+
+      '<option value="rejected">Rejected</option><option value="expired">Expired</option>'+
+      '<option value="returned">Returned to Supplier</option></select></label>'+
+    '<div class="full" id="bsQaReleaseFields" hidden>'+
+      '<div class="approval-note">QA/Responsible Person approval must already exist. Saving this authorization immediately moves the valid batch quantity into saleable product stock.</div>'+
+      '<label>Written QA Release / COA Reference<input id="bsReleaseRef" placeholder="Approval document or certificate number"></label>'+
+      '<label>Approving Responsible Person<input id="bsReleasePerson" placeholder="Name of authorized approver"></label>'+
+      '<label><input type="checkbox" id="bsReleaseConfirmed"> I have verified the written batch-release authorization and valid expiry.</label>'+
+    '</div>'+
+    '<label class="full">Reason / Decision<textarea id="bsReason" required></textarea></label>'+
+    '<div class="full"><button class="btn primary">Save Status & Update Stock</button></div></form>');
+  $('#bsStatus').value=b.status||'quarantine';
+  const syncReleaseFields=()=>{
+    const show=b.status==='quarantine'&&$('#bsStatus').value==='saleable';
+    $('#bsQaReleaseFields').hidden=!show;
+  };
+  $('#bsStatus').onchange=syncReleaseFields;syncReleaseFields();
   $('#batchStatusForm').onsubmit=async function(ev){
-    ev.preventDefault();const next=$('#bsStatus').value,reason=$('#bsReason').value.trim();if(!reason)return;if(next==='saleable'&&expired(b.expiryDate))return toast('Expired batch cannot be released to saleable stock.',true);
+    ev.preventDefault();
+    const next=$('#bsStatus').value,reason=$('#bsReason').value.trim();if(!reason)return;
+    if(next==='saleable'&&expired(b.expiryDate))return toast('Expired batch cannot be released to saleable stock.',true);
+    if(next==='saleable'&&!['saleable','quarantine'].includes(b.status))return toast('Recalled, rejected or other blocked batches require their own documented disposition and cannot be released here.',true);
+    const release=b.status==='quarantine'&&next==='saleable';
+    const releaseReference=$('#bsReleaseRef').value.trim(),releaseResponsiblePerson=$('#bsReleasePerson').value.trim();
+    if(release&&(!mayRelease||!releaseReference||!releaseResponsiblePerson||!$('#bsReleaseConfirmed').checked)){
+      return toast('Admin/ERP Manager must verify written QA authorization, reference and responsible person before release.',true);
+    }
     const bref=doc(db(),'inventoryBatches',id),pref=doc(db(),'products',b.productId);
     try{
       await runTransaction(db(),async function(tx){
         const bs=await tx.get(bref),ps=await tx.get(pref);if(!bs.exists()||!ps.exists())throw new Error('Batch/product missing.');
-        const live=bs.data(),old=live.status||'saleable',qty=Number(live.availableQty||0),p=ps.data();let delta=0;
+        const live=bs.data(),old=live.status||'quarantine',qty=Number(live.availableQty||0),p=ps.data();
+        if(old==='quarantine'&&next==='saleable'&&!release)throw new Error('Quarantine release must include QA authorization.');
+        if(old!=='saleable'&&old!=='quarantine'&&next==='saleable')throw new Error('Blocked batches require a separate authorized disposition.');
+        if(next==='saleable'&&expired(live.expiryDate))throw new Error('Batch has expired and cannot be released.');
+        if(old===next)throw new Error('Select a different status.');
         const oldSale=old==='saleable'&&!expired(live.expiryDate),newSale=next==='saleable'&&!expired(live.expiryDate);
-        if(oldSale&&!newSale)delta=-qty;else if(!oldSale&&newSale)delta=qty;
+        const delta=oldSale===newSale?0:(newSale?qty:-qty);
         const bal=Number(p.stockQty||0)+delta;if(bal<0)throw new Error('Product stock would become negative.');
-        if(delta!==0)tx.update(pref,{stockQty:bal,updatedAt:Timestamp.now()});
-        tx.update(bref,{status:next,statusReason:reason,statusChangedAt:Timestamp.now(),statusChangedBy:state().user.uid,updatedAt:Timestamp.now()});
-        if(delta!==0)tx.set(doc(collection(db(),'stockMovements')),{productId:b.productId,productName:p.name,batchId:id,batchNo:live.batchNo,movementType:'batch_status_change',qtyChange:delta,balanceAfter:bal,refType:'batch',refId:id,notes:old+' → '+next+': '+reason,enteredBy:state().user.uid,createdAt:Timestamp.now()});
-        C().auditSet(tx,'batch_status_changed','batch',id,{batchNo:live.batchNo,from:old,to:next,qtyAffected:qty,reason});
+        const now=Timestamp.now(),update={status:next,statusReason:reason,statusChangedAt:now,statusChangedBy:state().user.uid,updatedAt:now};
+        if(release)Object.assign(update,{releaseDecision:'approved',releaseReference,releaseResponsiblePerson,releaseApprovedBy:state().user.uid,releaseApprovedByName:state().me?.fullName||'',releaseApprovedAt:now});
+        if(delta!==0)tx.update(pref,{stockQty:bal,updatedAt:now});
+        tx.update(bref,update);
+        if(delta!==0)tx.set(doc(collection(db(),'stockMovements')),{productId:b.productId,productName:p.name,batchId:id,batchNo:live.batchNo,movementType:release?'qa_release_to_saleable':'batch_status_change',qtyChange:delta,balanceAfter:bal,refType:'batch',refId:id,notes:old+' → '+next+': '+reason+(release?' | QA Ref: '+releaseReference:''),enteredBy:state().user.uid,createdAt:now});
+        C().auditSet(tx,release?'batch_qa_released':'batch_status_changed','batch',id,{batchNo:live.batchNo,from:old,to:next,qtyAffected:qty,stockChange:delta,reason,releaseReference:release?releaseReference:'',releaseResponsiblePerson:release?releaseResponsiblePerson:''});
       });
-      close();toast('Batch status updated.');
+      close();toast(release?'QA release recorded. Saleable stock automatically updated.':'Batch status and stock updated.');
     }catch(err){toast(err.message,true);}
   };
 }
