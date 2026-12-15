@@ -91,8 +91,15 @@ export function attachRegulatoryListeners(){
         const field=key==='regTemperatureLogs'?'recordedAt':key==='regControlled'?'transactionDate':key==='regCalibrations'?'nextDueDate':key==='regDocuments'?'documentDate':'createdAt';
         s[key]=sortDateDesc(s[key],field);
       }
+      if(key==='regBatches' && (s.page==='inventory'||s.page==='samples')) C().renderPage();
       if(s.page==='regulatory')renderRegulatory();
-    },function(err){ console.error('regulatory '+col,err); });
+    },function(err){
+      console.error('regulatory '+col,err);
+      if(col==='inventoryBatches'){
+        C().setSync('Batch stock sync error');
+        toast('Batch stock could not load: '+err.message,true);
+      }
+    });
     s.unsubs.push(unsub);
   });
   const us=onSnapshot(doc(db(),'settings','regulatory'),function(snap){
@@ -561,6 +568,11 @@ function openSupplierForm(id){
     if(!x){data.createdAt=now;data.createdBy=state().user.uid;}
     try{await setDoc(ref,data,{merge:true});await writeAudit(x?'supplier_updated':'supplier_created','supplier',ref.id,{supplierCode:data.supplierCode,name:data.name,licenseNo:data.licenseNo,approved:data.approved});close();toast('Supplier saved.');}catch(err){toast(err.message,true);}
   };
+}
+
+export function openStockReceiptForm(){
+  if(!inspectionAccess())return toast('Stock receipt permission required.',true);
+  openGrnForm();
 }
 
 function openGrnForm(){
