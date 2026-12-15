@@ -258,12 +258,12 @@ function renderBatches(){
     return (asDate(a.expiryDate)?.getTime()||0)-(asDate(b.expiryDate)?.getTime()||0);
   });
   return '<div class="section-head"><div><h3>Batch-wise Present Stock</h3><div class="muted">FEFO uses only saleable, non-expired batches.</div></div></div>'+
-    '<div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Batch</th><th>Mfg</th><th>Expiry</th><th>Received</th><th>Available</th><th>Supplier</th><th>Status</th><th>Expiry Alert</th><th></th></tr></thead><tbody>'+
+    '<div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Batch</th><th>Mfg</th><th>Expiry</th><th>Received</th><th>Available</th><th>Supplier</th><th>Status</th><th>QA Release</th><th>Expiry Alert</th><th>Actions</th></tr></thead><tbody>'+
     rows.map(function(x){
       const du=daysUntil(x.expiryDate), isExp=expired(x.expiryDate), alert=isExp?'EXPIRED':du!==null&&du<=30?'≤30 days':du!==null&&du<=60?'≤60 days':du!==null&&du<=90?'≤90 days':du!==null&&du<=180?'≤180 days':'';
-      return '<tr><td><b>'+e(productName(x.productId))+'</b></td><td>'+e(x.batchNo||'')+'</td><td>'+e(d(x.mfgDate))+'</td><td>'+e(d(x.expiryDate))+'</td><td>'+f(x.receivedQty)+'</td><td><b>'+f(x.availableQty)+'</b></td><td>'+e(x.supplierName||'')+'</td><td>'+statusBadge(isExp?'expired':(x.status||'saleable'),!isExp&&x.status==='saleable')+'</td><td>'+e(alert)+'</td><td>'+((activeManagement()||can('inventory'))?'<button class="btn ghost small" data-batch-status="'+x.id+'">Status</button>':'')+'</td></tr>';
+      return '<tr><td><b>'+e(productName(x.productId))+'</b></td><td>'+e(x.batchNo||'')+'</td><td>'+e(d(x.mfgDate))+'</td><td>'+e(d(x.expiryDate))+'</td><td>'+f(x.receivedQty)+'</td><td><b>'+f(x.availableQty)+'</b></td><td>'+e(x.supplierName||'')+'</td><td>'+statusBadge(isExp?'expired':(x.status||'saleable'),!isExp&&x.status==='saleable')+'</td><td>'+(x.releaseReference?'<b>'+e(x.releaseReference)+'</b><div class="metric-note">'+e(x.releaseResponsiblePerson||'')+'</div>':x.status==='quarantine'?'Pending approval':'—')+'</td><td>'+e(alert)+'</td><td>'+((activeManagement()||can('inventory'))?'<button class="btn ghost small" data-batch-status="'+x.id+'">'+(x.status==='quarantine'&&can('admin','erp_manager')?'QA Release / Status':'Status')+'</button>':'')+'</td></tr>';
     }).join('')+
-    (rows.length?'':'<tr><td colspan="10" class="empty">No batch stock yet. Receive stock through GRN.</td></tr>')+'</tbody></table></div>';
+    (rows.length?'':'<tr><td colspan="11" class="empty">No batch stock yet. Receive stock through GRN.</td></tr>')+'</tbody></table></div>';
 }
 
 function renderTemperature(){
@@ -636,7 +636,7 @@ function openGrnForm(){
 function openBatchStatus(id){
   const b=batchById(id);if(!b)return;
   const mayRelease=can('admin','erp_manager'),isQuarantine=b.status==='quarantine';
-  const saleableOption=(!isQuarantine||mayRelease)?'<option value="saleable">Saleable — Authorized QA Release</option>':'';
+  const saleableOption=(b.status==='saleable'||(isQuarantine&&mayRelease))?'<option value="saleable">Saleable — Authorized QA Release</option>':'';
   modal('Batch Status — '+b.batchNo,
     '<form id="batchStatusForm" class="form-grid">'+
     '<label>Current<input value="'+e(b.status||'')+'" disabled></label>'+
