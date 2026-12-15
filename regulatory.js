@@ -576,6 +576,7 @@ export function openStockReceiptForm(){
 }
 
 function openGrnForm(){
+  const canVerifyRelease=can('admin','erp_manager');
   const suppliers=state().regSuppliers.filter(x=>x.approved===true&&!expired(x.licenseExpiryDate));
   const products=state().products.filter(x=>x.active!==false);
   if(!suppliers.length)return toast('Add an approved supplier with a valid licence first.',true);
@@ -591,10 +592,12 @@ function openGrnForm(){
     '<label>Expiry Date<input id="gExpiry" type="date" required></label>'+
     '<label>Quantity<input id="gQty" type="number" min="1" step="1" required></label>'+
     '<label>Unit Cost<input id="gCost" type="number" min="0" step="0.01" value="0"></label>'+
-    '<label>Status<select id="gStatus"><option value="saleable">Saleable / Released</option><option value="quarantine">Quarantine</option></select></label>'+
+    '<label>Status<select id="gStatus"><option value="quarantine">Quarantine — Awaiting QA Release</option>'+(canVerifyRelease?'<option value="saleable">Saleable — QA Release Already Approved</option>':'')+'</select></label>'+
+    '<div class="full" id="grnQAReleaseFields" hidden><div class="approval-note">Select Saleable only after written authorization for this batch has been verified. Otherwise retain Quarantine.</div><label>QA Release / COA Reference<input id="gReleaseRef"></label><label>Responsible Person Who Approved<input id="gReleasePerson"></label><label><input type="checkbox" id="gReleaseConfirmed"> I verified the authorized written release and batch expiry.</label></div>'+
     '<label>Storage Location<input id="gLocation" value="Main Warehouse"></label>'+
     '<label class="full">Notes<textarea id="gNotes"></textarea></label>'+
     '<div class="full"><button class="btn primary">Post GRN / Batch</button></div></form>');
+  $('#gStatus').onchange=()=>{$('#grnQAReleaseFields').hidden=$('#gStatus').value!=='saleable';};
   $('#grnForm').onsubmit=async function(ev){
     ev.preventDefault();
     const supplier=supplierById($('#gSupplier').value),product=productById($('#gProduct').value);
@@ -602,6 +605,10 @@ function openGrnForm(){
     if(!product)return;
     if(expired(tsInput($('#gExpiry').value)))return toast('Expired batch cannot be received as current stock.',true);
     const qty=Math.floor(Number($('#gQty').value||0));if(qty<=0)return;
+    const releaseRef=$('#gReleaseRef').value.trim(),releaseResponsiblePerson=$('#gReleasePerson').value.trim();
+    if($('#gStatus').value==='saleable'&&(!canVerifyRelease||!releaseRef||!releaseResponsiblePerson||!$('#gReleaseConfirmed').checked)){
+      return toast('QA release needs authorized approval, document reference and responsible-person name.',true);
+    }
     const grnRef=doc(collection(db(),'purchaseReceipts')),batchRef=doc(collection(db(),'inventoryBatches')),prodRef=doc(db(),'products',product.id),now=Timestamp.now(),saleable=$('#gStatus').value==='saleable';
     try{
       await runTransaction(db(),async function(tx){
@@ -609,8 +616,9 @@ function openGrnForm(){
         const current=Number(ps.data().stockQty||0),newStock=current+(saleable?qty:0);
         const grnNo='GRN-'+grnRef.id.slice(0,8).toUpperCase();
         const data={grnNo,supplierId:supplier.id,supplierName:supplier.name,purchaseInvoiceNo:$('#gInvoice').value.trim(),invoiceDate:tsInput($('#gInvoiceDate').value),receivedDate:tsInput($('#gReceived').value),productId:product.id,productName:product.name,batchId:batchRef.id,batchNo:$('#gBatch').value.trim(),mfgDate:tsInput($('#gMfg').value),expiryDate:tsInput($('#gExpiry').value),receivedQty:qty,unitCost:Number($('#gCost').value||0),status:$('#gStatus').value,storageLocation:$('#gLocation').value.trim(),notes:$('#gNotes').value.trim(),createdBy:state().user.uid,createdAt:now};
-        tx.set(grnRef,data);
-        tx.set(batchRef,{productId:product.id,productName:product.name,batchNo:data.batchNo,mfgDate:data.mfgDate,expiryDate:data.expiryDate,supplierId:supplier.id,supplierName:supplier.name,grnId:grnRef.id,receivedQty:qty,availableQty:qty,status:data.status,storageLocation:data.storageLocation,unitCost:data.unitCost,receivedAt:data.receivedDate,createdBy:state().user.uid,createdAt:now,updatedAt:now});
+        const releaseData=saleable?{releaseDecision:'approved',releaseReference:releaseRef,releaseResponsiblePerson,releaseApprovedBy:state().user.uid,releaseApprovedByName:state().me?.fullName||'',releaseApprovedAt:now}:{};
+        tx.set(grnRef,{...data,...releaseData});
+        tx.set(batchRef,{productId:product.id,productName:product.name,batchNo:data.batchNo,mfgDate:data.mfgDate,expiryDate:data.expiryDate,supplierId:supplier.id,supplierName:supplier.name,grnId:grnRef.id,receivedQty:qty,availableQty:qty,status:data.status,storageLocation:data.storageLocation,unitCost:data.unitCost,receivedAt:data.receivedDate,createdBy:state().user.uid,createdAt:now,updatedAt:now,...releaseData});
         if(saleable){
           tx.update(prodRef,{stockQty:newStock,updatedAt:now});
           tx.set(doc(collection(db(),'stockMovements')),{productId:product.id,productName:product.name,batchId:batchRef.id,batchNo:data.batchNo,expiryDate:data.expiryDate,movementType:'purchase_received',qtyChange:qty,balanceAfter:newStock,refType:'grn',refId:grnRef.id,notes:'GRN '+grnNo+' / '+supplier.name,enteredBy:state().user.uid,createdAt:now});
@@ -620,7 +628,7 @@ function openGrnForm(){
         }
         C().auditSet(tx,'grn_batch_received','grn',grnRef.id,{grnNo,productId:product.id,batchNo:data.batchNo,qty,status:data.status,supplierId:supplier.id});
       });
-      close();toast('GRN posted and batch stock created.');
+      close();toast(saleable?'Approved GRN posted; stock automatically added to saleable inventory.':'GRN posted to Quarantine. Stock stays blocked until authorized QA release.');
     }catch(err){console.error(err);toast(err.message,true);}
   };
 }
