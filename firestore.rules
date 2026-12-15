@@ -370,7 +370,7 @@ service cloud.firestore {
           )
           || (
             request.resource.data.entryType in ['credit_sale','cash_sale','discount']
-            && isMarketingDirector()
+            && (isMarketingDirector() || isAdmin())
             && saleStatus(saleAfter(request.resource.data.sourceId).data) == 'approved'
             && saleAfter(request.resource.data.sourceId).data.approvedBy == request.auth.uid
           )
