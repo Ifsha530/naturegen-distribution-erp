@@ -508,10 +508,34 @@ service cloud.firestore {
     }
 
     match /inventoryBatches/{batchId} {
+      function verifiedRelease() {
+        return (isAdmin() || isERPManager())
+          && request.resource.data.get('releaseDecision', '') == 'approved'
+          && request.resource.data.get('releaseReference', '') is string
+          && request.resource.data.releaseReference.size() > 0
+          && request.resource.data.get('releaseResponsiblePerson', '') is string
+          && request.resource.data.releaseResponsiblePerson.size() > 0
+          && request.resource.data.get('releaseApprovedBy', '') == request.auth.uid
+          && request.resource.data.get('releaseApprovedAt', null) is timestamp
+          && request.resource.data.get('expiryDate', null) is timestamp
+          && request.resource.data.expiryDate >= request.time;
+      }
       allow read: if inspectionAccess();
       allow create: if inspectionAccess()
-        && request.resource.data.createdBy == request.auth.uid;
-      allow update: if inspectionAccess();
+        && request.resource.data.createdBy == request.auth.uid
+        && (
+          request.resource.data.status != 'saleable'
+          || (request.resource.data.get('openingStock', false) == true && isManagement())
+          || verifiedRelease()
+        );
+      allow update: if inspectionAccess()
+        && (
+          request.resource.data.status != 'saleable'
+          || resource.data.status == 'saleable'
+          || (resource.data.status == 'quarantine' && verifiedRelease()
+            && request.resource.data.get('statusReason', '') is string
+            && request.resource.data.statusReason.size() > 0)
+        );
       allow delete: if false;
     }
 
